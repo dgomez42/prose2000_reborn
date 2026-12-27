@@ -172,6 +172,7 @@ extern void (*frame_trace_hook)(unsigned pos, int mark, int alt, const uint8_t t
 void dsp_load_rom(const prose_rom *rom);
 int dsp_frame_handshake(int op); /* D8949 */
 void dsp_build_frame(void);      /* D89CB */
+void dsp_builder_state(frame_builder *out); /* not in the firmware: the builder's state, for the DLL */
 void dsp_frame_tick(void);       /* D643C */
 void dsp_irq_service(void);      /* D615F */
 

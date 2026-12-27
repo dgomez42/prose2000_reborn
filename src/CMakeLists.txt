@@ -95,7 +95,7 @@ if(MINGW) # no libgcc DLL to ship
 endif()
 if(NOT WIN32)
 	set_target_properties(prose PROPERTIES PREFIX "lib")
-	target_link_libraries(prose PRIVATE ${CMAKE_DL_LIBS} pthread)
+	target_link_libraries(prose PRIVATE ${CMAKE_DL_LIBS} pthread m)
 endif()
 add_executable(prose_say cli/prose_say.c)
 target_link_libraries(prose_say PRIVATE prose)
@@ -110,7 +110,8 @@ add_library(prose_static STATIC dll/prose_api.c dll/prose_engine.c dll/prose_eng
 target_include_directories(prose_static PUBLIC include PRIVATE dll)
 target_compile_definitions(prose_static PUBLIC PROSE_STATIC)
 target_link_libraries(prose_static PUBLIC prose_input prose_textrules prose_lexical prose_prosody prose_paramgen
-	prose_frame prose_synth prose_wave prose_v1 prose_v1_map)
+	prose_frame prose_synth prose_wave prose_v1 prose_v1_map
+	$<$<NOT:$<BOOL:${WIN32}>>:m>)
 if(NOT WIN32)
 	target_link_libraries(prose_static PUBLIC ${CMAKE_DL_LIBS} pthread)
 endif()

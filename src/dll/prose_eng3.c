@@ -57,9 +57,11 @@ static int on_dsp_frame(const uint16_t *frame, int words)
 static void on_frame_built(unsigned pos, int mark, int alt, const uint8_t t[22])
 {
 	(void)pos;
-	(void)mark;
-	(void)alt;
 	engine_params(t, 22);
+	prose_h h = engine_current();
+	if (h && h->in_utt && h->rs_q != 1.0 && h->rs_in == 0)
+		dsp_builder_state(&h->rs_fb); /* the speed split's builder starts where the firmware's is */
+	engine_rs_params(t, 22, mark, alt);
 }
 
 static void init(const prose_rom *r)

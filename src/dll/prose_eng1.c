@@ -36,7 +36,14 @@ static void on_frame(const uint16_t *frame, int words)
 	engine_frame(out);
 }
 
-static void on_params(const uint8_t track[18]) { engine_params(track, 18); }
+static void on_params(const uint8_t track[18])
+{
+	engine_params(track, 18);
+	prose_h h = engine_current();
+	if (h && h->in_utt && h->rs_q != 1.0 && h->rs_in == 0)
+		h->rs_fb = ((v1_map *)h->map)->fb; /* v1.1's frames are built by v1_map's copy of the v3.4.1 builder */
+	engine_rs_params(track, 18, 0, 0);
+}
 
 static void init(const prose_rom *r)
 {

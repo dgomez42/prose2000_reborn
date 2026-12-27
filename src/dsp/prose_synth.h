@@ -32,9 +32,6 @@ size_t prose_synth_run(prose_synth *s, int16_t *out, size_t count);
 void prose_synth_reset(prose_synth *s);
 size_t prose_synth_continue(prose_synth *s, int16_t *out, size_t count);
 size_t prose_synth_produced(const prose_synth *s); /* samples output since the reset */
-/* Not in the DSP: make the next frame fetched last `samples` samples instead of the program's FRAME_LEN + 1. */
-void prose_synth_set_next_frame_len(prose_synth *s, int samples);
-int prose_synth_frame_len(const prose_synth *s); /* the program's own frame length in samples */
 
 /* Not in the DSP (for the DLL's custom glottal pulse): `period` is one glottal flow period of PROSE_SYNTH_PULSE_LEN
    samples, 0 (closed) to 0x7FFF (the peak). Each pitch period then plays it stretched to the period's length, scaled

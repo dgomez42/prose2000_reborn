@@ -17,6 +17,7 @@
 #include "prose_wave.h"
 #include "v1_map.h"
 
+#include <math.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,60 +76,119 @@ static void deactivate(void)
 
 /* ---- the speed split ----
  *
- * The firmware's own speeds are kept as they are where they sound right. Beyond them (see prose_set_rate) the frames are
- * retimed on their way to the DSP, rs_q being the duration factor:
- * - slower (rs_q > 1): each real frame is reached through rs_q in-between frames, blended from the frame before it,
- *   so the parameters still move every 10 ms instead of stepping every 10 * rs_q ms. The last one is the real frame.
- * - faster (rs_q < 1): every frame is kept and made shorter (rs_q frame lengths), so nothing is dropped.
- * Word 0 (source type, silence) is taken from the nearer frame; the other words are filter coefficients, gains,
- * pitch periods and amplitudes, which blend linearly (a blend of two stable resonator coefficient pairs is stable). */
+ * The firmware's own speeds are kept where its prosody holds (see prose_set_rate). Beyond them, as SoftVoice does it,
+ * the timing is changed after the firmware, on its 22 synthesis parameters: their frames (one every 10 ms) are
+ * resampled in time, rs_q being the duration factor, and each resampled frame goes through the firmware's own frame
+ * builder, so every DSP frame is a normal 10 ms frame with consistent coefficients. Formants, bandwidths and F0 are
+ * interpolated (F0 not across voicelessness); when frames are dropped (faster) the amplitudes are averaged in power
+ * over the frames each new one covers, so a burst is kept rather than skipped; the voice and source bytes come from the
+ * nearest frame. */
 
-static void rs_blend(uint16_t *out, const uint16_t *a, const uint16_t *b, double t)
+/* a parameter frame the firmware has built (v1.1's 18 are turned into v3.4.1's 22: same codings but FN, voice 0) */
+void engine_rs_params(const uint8_t *t, int count, int mark, int alt)
 {
-	out[0] = t < 0.5 ? a[0] : b[0];
-	for (int i = 1; i < 40; i++) {
-		if (a[i] == b[i]) {
-			out[i] = a[i];
-			continue;
-		}
-		double v = (int16_t)a[i] + ((int16_t)b[i] - (int16_t)a[i]) * t;
-		out[i] = (uint16_t)(int16_t)(v < 0 ? v - 0.5 : v + 0.5);
+	prose_h h = cur;
+	if (!h || !h->in_utt || h->rs_q == 1.0 || h->rs_q <= 0)
+		return;
+	uint8_t *d = h->rs_par[h->rs_in % RS_RING];
+	if (count == 22) {
+		memcpy(d, t, 22);
+	} else {
+		memset(d, 0, 22);
+		memcpy(d, t, 18);
+		int fn = (2 * t[16] - 192) / 4;
+		d[16] = (uint8_t)(fn < 0 ? 0 : fn);
+		d[18] = 17, d[19] = 8;
 	}
+	h->rs_mark[h->rs_in % RS_RING] = (uint8_t)mark;
+	h->rs_alt[h->rs_in % RS_RING] = (uint8_t)alt;
+	h->rs_in++;
 }
 
-/* frames this real frame is spread over (rs_q > 1), or its length in samples (rs_q < 1), kept exact on average */
-static int rs_take(prose_h h, double unit)
-{
-	double before = h->rs_acc;
-	h->rs_acc += unit;
-	int n = (int)(h->rs_acc + 0.5) - (int)(before + 0.5);
-	return n < 1 ? 1 : n;
-}
+static double db_pow(int db) { return pow(10.0, db / 10.0); }
 
 /* the next frame for the DSP into h->q, through the speed split; 0 when the firmware has none */
 static int next_frame(prose_h h)
 {
 	double q = h->rs_q > 0 ? h->rs_q : 1.0;
-	if (q > 1.0 && h->rs_have && h->rs_k < h->rs_n) {
-		h->rs_k++;
-		rs_blend(h->q, h->rs_prev, h->rs_cur, (double)h->rs_k / h->rs_n);
-		h->q_len = 40;
-		h->q_pos = 0;
-		return 1;
+	if (q == 1.0) {
+		drv(h)->request(h);
+		return h->q_len != 0;
 	}
-	drv(h)->request(h);
-	if (!h->q_len)
+	/* output frame j covers input frames [j/q, (j+1)/q); its formants and F0 are taken at the middle of that span */
+	double lo = h->rs_out / q, hi = (h->rs_out + 1) / q, mid = (lo + hi) / 2 - 0.5;
+	if (mid < 0)
+		mid = 0;
+	long need = (long)floor(hi > mid + 1 ? hi : mid + 1) + 1;
+	while (h->rs_in < need) {
+		long before = h->rs_in;
+		drv(h)->request(h);
+		if (h->rs_in == before)
+			break;
+	}
+	if (h->rs_in <= (long)lo || h->rs_in - (long)lo > RS_RING)
 		return 0;
+	long last = h->rs_in - 1;
+	long i0 = (long)floor(mid);
+	if (i0 > last)
+		i0 = last;
+	long i1 = i0 + 1 > last ? i0 : i0 + 1;
+	double f = mid - i0;
+	if (f > 1)
+		f = 1;
+	const uint8_t *a = h->rs_par[i0 % RS_RING], *b = h->rs_par[i1 % RS_RING];
+	uint8_t t[22];
+	for (int k = 9; k <= 16; k++)
+		t[k] = (uint8_t)floor(a[k] + (b[k] - a[k]) * f + 0.5);
+	const uint8_t *near = f < 0.5 ? a : b;
+	/* voicing follows the nearer frame, and F0 is blended only between two frames that have one: the firmware also
+	   makes frames with AV but F0 0 (voicing starting before the pitch), and an F0 blended from 0, or an AV blended
+	   down next to an unvoiced frame, would give a voiced frame with a pitch period of thousands of samples */
+	int voiced = near[0] > 0;
+	if (a[17] > 0 && b[17] > 0)
+		t[17] = (uint8_t)floor(a[17] + (b[17] - a[17]) * f + 0.5);
+	else
+		t[17] = near[17];
+	for (int k = 18; k < 22; k++)
+		t[k] = near[k];
+	/* the amplitudes p0-p8 are dB as signed bytes: AF (p1) at or below 0 turns the parallel branch off */
 	if (q > 1.0) {
-		memcpy(h->rs_prev, h->rs_have ? h->rs_cur : h->q, sizeof h->rs_prev);
-		memcpy(h->rs_cur, h->q, sizeof h->rs_cur);
-		h->rs_have = 1;
-		h->rs_n = rs_take(h, q);
-		h->rs_k = 1;
-		rs_blend(h->q, h->rs_prev, h->rs_cur, 1.0 / h->rs_n);
-	} else if (q < 1.0) {
-		prose_synth_set_next_frame_len(h->synth, rs_take(h, q * prose_synth_frame_len(h->synth)));
+		for (int k = 0; k <= 8; k++) {
+			int va = (int8_t)a[k], vb = (int8_t)b[k];
+			t[k] = (va > 0 && vb > 0) ? (uint8_t)(int8_t)floor(va + (vb - va) * f + 0.5) : near[k];
+		}
+	} else {
+		long s0 = (long)floor(lo), s1 = (long)ceil(hi) - 1;
+		if (s1 > last)
+			s1 = last;
+		if (s1 < s0)
+			s1 = s0;
+		for (int k = 0; k <= 8; k++) {
+			double sum = 0;
+			int any = 0;
+			for (long i = s0; i <= s1; i++) {
+				int v = (int8_t)h->rs_par[i % RS_RING][k];
+				if (k == 0 && !voiced)
+					v = 0;
+				if (v > 0) {
+					sum += db_pow(v);
+					any = 1;
+				}
+			}
+			t[k] = any ? (uint8_t)floor(10.0 * log10(sum / (s1 - s0 + 1)) + 0.5) : near[k];
+		}
 	}
+	/* a negative AF means the parallel branch is off, but the builder reads the byte unsigned (0xFE as 254 dB, past the
+	   end of its dB table); in the firmware's own order such a frame is harmless, next to a retimed neighbour it can
+	   clip, so a retimed frame gets 0 */
+	if (t[1] >= 0x80)
+		t[1] = 0;
+	long ni = f < 0.5 ? i0 : i1;
+	frame_build(&h->rs_fb, t, h->rs_mark[ni % RS_RING], h->rs_alt[ni % RS_RING]);
+	memcpy(h->q, h->rs_fb.w, sizeof h->rs_fb.w);
+	h->q_len = 40;
+	h->q_pos = 0;
+	h->rs_out++;
 	return 1;
 }
 
@@ -512,8 +572,7 @@ int engine_start(prose_h h, const char *text, int want_params, int want_phoneme,
 	h->capture = capture;
 	h->utt_start = h->req_produced = prose_synth_produced(h->synth);
 	h->rs_q = h->rs_q_next > 0 ? h->rs_q_next : 1.0;
-	h->rs_acc = 0;
-	h->rs_k = h->rs_n = h->rs_have = 0;
+	h->rs_in = h->rs_out = 0;
 	h->misses = 0;
 	h->finished = 0;
 	h->in_utt = 1;

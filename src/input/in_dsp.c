@@ -63,6 +63,24 @@ int dsp_frame_handshake(int op)
 	return 0;
 }
 
+/* Not in the firmware: the frame builder's state as it is in DS, for the DLL's speed split, which builds its own
+ * frames from the same parameters and has to start from where the firmware's builder is. */
+void dsp_builder_state(frame_builder *out)
+{
+	out->rom = fb.rom;
+	for (int i = 0; i < 40; i++)
+		out->w[i] = ruw(FRAME_BUF + 2 * i);
+	out->lfsr = ruw(FRAME_LFSR);
+	out->silent = s16(rw(FRAME_SILENT));
+	out->silent_run = s16(rw(FRAME_SILENT_RUN));
+	out->played = ruw(SEGMENTS_PLAYED);
+	out->latch = rb(LATCH);
+	for (int i = 0; i < 22; i++)
+		out->p[i] = s16(rw(FRAME_PARAMS + 2 * i));
+	for (int i = 0; i < 15; i++)
+		out->work[i] = s16(rw(FRAME_WORK + 2 * i));
+}
+
 /* D89CB: the next frame from the track ring, if the generator is far enough ahead and the buffer is free: the frame's
  * segment mark (counted in SEGMENTS_PLAYED) and formant-coding bit are taken out of their bitsets, and frame_build
  * turns its 22 track bytes into the frame at DS:DBD2. The builder's state lives in DS (DBD2, DC22-DC26, the latch),

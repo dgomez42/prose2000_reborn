@@ -34,6 +34,8 @@ typedef struct job {
 	struct job *next;
 } job;
 
+#define RS_RING 64
+
 struct prose_handle {
 	uint32_t magic;
 	int version;
@@ -73,10 +75,13 @@ struct prose_handle {
 	uint16_t q[64];
 	int q_len, q_pos, booted, misses;
 	size_t last_request, req_produced, utt_start;
-	/* the speed split (prose_engine.c): duration factor beyond the firmware's own good speeds, 1 inside them */
-	double rs_q, rs_q_next, rs_acc;
-	int rs_k, rs_n, rs_have;
-	uint16_t rs_prev[40], rs_cur[40];
+	/* the speed split (prose_engine.c): duration factor beyond the firmware's own good speeds, 1 inside them, and
+	   the firmware's parameter frames (22 bytes, v3.4.1 codings) waiting to be resampled */
+	double rs_q, rs_q_next;
+	long rs_in, rs_out;
+	uint8_t rs_par[RS_RING][22];
+	uint8_t rs_mark[RS_RING], rs_alt[RS_RING];
+	frame_builder rs_fb;
 	int in_utt, finished, want_params, want_phoneme, capture;
 	/* the utterance's text: segments end at each ESC[...x, and each waits for the reply to the one before */
 	char *text;
@@ -139,6 +144,7 @@ extern const engine_driver eng3_driver, eng1_driver;
 /* called by the drivers' hooks */
 void engine_tx(int c);                           /* a byte the firmware sends the host */
 void engine_frame(const uint16_t frame[40]);     /* a frame for the DSP */
+void engine_rs_params(const uint8_t *t, int count, int mark, int alt);
 void engine_params(const uint8_t *p, int count); /* the parameter bytes of a frame just built */
 void engine_segment(int ch, int frames);         /* a segment of `frames` frames has been played */
 void engine_fatal(int code);                     /* the firmware's fatal error; does not return */
