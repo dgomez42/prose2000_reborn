@@ -46,7 +46,7 @@ static void usage(void)
 	fprintf(stderr, "usage: prose_say [-1] [-w OUT.wav] [-r WPM] [-p PITCH] [-a VOLUME] [-v VOICE] [-t] [TEXT...]\n"
 	                "  -1         the v1.1 firmware (default v3.4.1)\n"
 	                "  -w FILE    write a 10 kHz WAV file instead of playing\n"
-	                "  -r WPM     rate, 20-960 (the firmware's own speeds 78-229)\n"
+	                "  -r WPM     rate, 20-960 (the firmware's own speeds 126-181)\n"
 	                "  -p PITCH   pitch, 50-200\n"
 	                "  -a VOLUME  volume, 0-15 (larger is louder)\n"
 	                "  -v VOICE   voice, 0-2 (v3.4.1)\n"
