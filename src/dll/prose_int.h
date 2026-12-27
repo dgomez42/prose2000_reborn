@@ -73,6 +73,10 @@ struct prose_handle {
 	uint16_t q[64];
 	int q_len, q_pos, booted, misses;
 	size_t last_request, req_produced, utt_start;
+	/* the speed split (prose_engine.c): duration factor beyond the firmware's own good speeds, 1 inside them */
+	double rs_q, rs_q_next, rs_acc;
+	int rs_k, rs_n, rs_have;
+	uint16_t rs_prev[40], rs_cur[40];
 	int in_utt, finished, want_params, want_phoneme, capture;
 	/* the utterance's text: segments end at each ESC[...x, and each waits for the reply to the one before */
 	char *text;

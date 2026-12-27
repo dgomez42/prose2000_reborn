@@ -103,7 +103,7 @@ PROSE_API int PROSE_CALL prose_last_firmware_error(prose_h h);
 /* ---- settings: take effect from the next text; out-of-range values are clamped ---- */
 
 PROSE_API void PROSE_CALL prose_set_voice(prose_h h, int n);             /* 0-2; v3.4.1 only */
-PROSE_API void PROSE_CALL prose_set_rate(prose_h h, int wpm);            /* 50-250 */
+PROSE_API void PROSE_CALL prose_set_rate(prose_h h, int wpm);            /* 20-960 (firmware speeds kept 78-229; v1.1 78-250) */
 PROSE_API void PROSE_CALL prose_set_pitch(prose_h h, int n);             /* 50-200, or 0 */
 PROSE_API void PROSE_CALL prose_set_volume(prose_h h, int n);            /* 0-15, larger = louder */
 PROSE_API void PROSE_CALL prose_set_word_mode(prose_h h, int on);

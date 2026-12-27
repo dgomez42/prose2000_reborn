@@ -73,6 +73,65 @@ static void deactivate(void)
 	sys_unlock(sys_global_mutex());
 }
 
+/* ---- the speed split ----
+ *
+ * The firmware's own speeds are kept as they are where they sound right. Beyond them (see prose_set_rate) the frames are
+ * retimed on their way to the DSP, rs_q being the duration factor:
+ * - slower (rs_q > 1): each real frame is reached through rs_q in-between frames, blended from the frame before it,
+ *   so the parameters still move every 10 ms instead of stepping every 10 * rs_q ms. The last one is the real frame.
+ * - faster (rs_q < 1): every frame is kept and made shorter (rs_q frame lengths), so nothing is dropped.
+ * Word 0 (source type, silence) is taken from the nearer frame; the other words are filter coefficients, gains,
+ * pitch periods and amplitudes, which blend linearly (a blend of two stable resonator coefficient pairs is stable). */
+
+static void rs_blend(uint16_t *out, const uint16_t *a, const uint16_t *b, double t)
+{
+	out[0] = t < 0.5 ? a[0] : b[0];
+	for (int i = 1; i < 40; i++) {
+		if (a[i] == b[i]) {
+			out[i] = a[i];
+			continue;
+		}
+		double v = (int16_t)a[i] + ((int16_t)b[i] - (int16_t)a[i]) * t;
+		out[i] = (uint16_t)(int16_t)(v < 0 ? v - 0.5 : v + 0.5);
+	}
+}
+
+/* frames this real frame is spread over (rs_q > 1), or its length in samples (rs_q < 1), kept exact on average */
+static int rs_take(prose_h h, double unit)
+{
+	double before = h->rs_acc;
+	h->rs_acc += unit;
+	int n = (int)(h->rs_acc + 0.5) - (int)(before + 0.5);
+	return n < 1 ? 1 : n;
+}
+
+/* the next frame for the DSP into h->q, through the speed split; 0 when the firmware has none */
+static int next_frame(prose_h h)
+{
+	double q = h->rs_q > 0 ? h->rs_q : 1.0;
+	if (q > 1.0 && h->rs_have && h->rs_k < h->rs_n) {
+		h->rs_k++;
+		rs_blend(h->q, h->rs_prev, h->rs_cur, (double)h->rs_k / h->rs_n);
+		h->q_len = 40;
+		h->q_pos = 0;
+		return 1;
+	}
+	drv(h)->request(h);
+	if (!h->q_len)
+		return 0;
+	if (q > 1.0) {
+		memcpy(h->rs_prev, h->rs_have ? h->rs_cur : h->q, sizeof h->rs_prev);
+		memcpy(h->rs_cur, h->q, sizeof h->rs_cur);
+		h->rs_have = 1;
+		h->rs_n = rs_take(h, q);
+		h->rs_k = 1;
+		rs_blend(h->q, h->rs_prev, h->rs_cur, 1.0 / h->rs_n);
+	} else if (q < 1.0) {
+		prose_synth_set_next_frame_len(h->synth, rs_take(h, q * prose_synth_frame_len(h->synth)));
+	}
+	return 1;
+}
+
 /* ---- the DSP's host port ---- */
 
 static int poll(void *user, size_t produced, uint16_t *word)
@@ -89,8 +148,7 @@ static int poll(void *user, size_t produced, uint16_t *word)
 			if (h->finished || produced == h->last_request)
 				return 0;
 			h->last_request = h->req_produced = produced;
-			drv(h)->request(h);
-			if (!h->q_len)
+			if (!next_frame(h))
 				return 0;
 		}
 	}
@@ -453,6 +511,9 @@ int engine_start(prose_h h, const char *text, int want_params, int want_phoneme,
 	h->want_phoneme = want_phoneme;
 	h->capture = capture;
 	h->utt_start = h->req_produced = prose_synth_produced(h->synth);
+	h->rs_q = h->rs_q_next > 0 ? h->rs_q_next : 1.0;
+	h->rs_acc = 0;
+	h->rs_k = h->rs_n = h->rs_have = 0;
 	h->misses = 0;
 	h->finished = 0;
 	h->in_utt = 1;

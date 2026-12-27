@@ -134,6 +134,9 @@ struct prose_synth {
 	/* not in the DSP: an optional glottal flow period that replaces the pulse table (prose_synth_set_custom_pulse) */
 	int16_t custom[PROSE_SYNTH_PULSE_LEN];
 	int custom_on, custom_period;
+	/* not in the DSP: the length in samples of the next frame fetched, when the host asks for one (0: FRAME_LEN + 1,
+	   the program's own). Used by the DLL's speed split above the firmware's speed range. */
+	int next_len;
 };
 
 #define R(a) (s->ram[(a)])
@@ -493,7 +496,15 @@ static void fetch_frame(prose_synth *s)
 		R(addr) = wait_word(s);
 	}
 	R(FRAME_COUNT) = R(FRAME_LEN);
+	if (s->next_len > 0) {
+		R(FRAME_COUNT) = (uint16_t)(s->next_len - 1);
+		s->next_len = 0;
+	}
 }
+
+void prose_synth_set_next_frame_len(prose_synth *s, int samples) { s->next_len = samples; }
+
+int prose_synth_frame_len(const prose_synth *s) { return (int)RS(FRAME_LEN) + 1; }
 
 /* ---- Public interface ----------------------------------------------------------------------------------------- */
 

@@ -613,10 +613,35 @@ PROSE_API void PROSE_CALL prose_set_voice(prose_h h, int n)
 		pend(h, "\x1B[%dV", clamp(n, 0, 2));
 }
 
+/* The speed split. The firmware turns words per minute into one of 26 speeds, (wpm - 46) / 8. Its own speeds are kept
+ * from 78 to 229 wpm (speeds 4-22), where they sound right: below speed 4 it can only slow down by stretching the
+ * pauses (its duration percentage is already at its 200 % ceiling), and speeds 23-25 are one speed, with segments
+ * squeezed to 19 %. Beyond that band the firmware stays at its edge speed and the engine retimes the frames
+ * (prose_engine.c): down to 20 wpm, and up to 960, where the fast side is spread so 960 lands near a real 960.
+ * v1.1 has the same slow end but no stuck top speeds, so it keeps all of its fast speeds. */
+#define RATE_LO 78 /* speed 4 */
+/* v1.1 keeps speeding up to its last speed (about 288 wpm at 250), so its own band runs to the top */
+
 PROSE_API void PROSE_CALL prose_set_rate(prose_h h, int wpm)
 {
-	if (valid(h))
-		pend(h, "\x1B[%dr", clamp(wpm, 50, 250));
+	if (!valid(h))
+		return;
+	int v1 = h->version == PROSE_V11;
+	int hi = v1 ? 250 : 222, hi_top = v1 ? 250 : 229;  /* the edge speed and the last setting it covers */
+	double hi_real = v1 ? 288.0 : 291.0;                /* what the edge speed measures, in words per minute */
+	wpm = clamp(wpm, 20, 960);
+	double q = 1.0;
+	int fw = wpm;
+	if (wpm < RATE_LO) {
+		fw = RATE_LO;
+		q = (double)RATE_LO / wpm;
+	} else if (wpm > hi_top) {
+		fw = hi;
+		double real = hi_real + (wpm - hi_top) * (960.0 - hi_real) / (960 - hi_top);
+		q = hi_real / real;
+	}
+	h->rs_q_next = q;
+	pend(h, "\x1B[%dr", fw);
 }
 
 PROSE_API void PROSE_CALL prose_set_pitch(prose_h h, int n)

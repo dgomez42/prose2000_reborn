@@ -38,7 +38,7 @@ Each setter queues the matching escape command ahead of the next text, so it tak
 | Function | Escape | Range, default | Notes |
 |---|---|---|---|
 | `prose_set_voice(h, n)` | `nV` | 0–2, 0 | **v3.4.1 only** |
-| `prose_set_rate(h, wpm)` | `nr` | 50–250 wpm; 150 (v1.1: 160) | `ESC[v` is the same control, so it has no separate function |
+| `prose_set_rate(h, wpm)` | `nr` | 20–960 wpm; 150 (v1.1: 160) | `ESC[v` is the same control, so it has no separate function. 78–229 (v1.1: 78–250) are the firmware's own speeds, unchanged; beyond them the DLL retimes the frames (slower: blended in-between frames; faster: shorter frames) |
 | `prose_set_pitch(h, n)` | `np` | 50–200; 85 (v1.1: 75) | 0 = F0 0: whispered (AV moves to aspiration) in both versions |
 | `prose_set_volume(h, n)` | `na` | 0–15, larger = **louder** | inverted from `ESC[a`, where larger is quieter |
 | `prose_set_word_mode(h, on)` | `nP` | off | on = word/list reading |
